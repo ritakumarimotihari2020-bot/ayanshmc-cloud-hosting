@@ -1,6 +1,6 @@
 -- AYANSHMC Cloud Hosting: Supabase starter schema
 -- Run this in Supabase Dashboard > SQL Editor.
--- IMPORTANT: never put the Supabase service_role key in browser code.
+-- Never put the Supabase service_role key in browser code.
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
@@ -48,6 +48,26 @@ alter table public.servers enable row level security;
 alter table public.playtime_sessions enable row level security;
 alter table public.point_ledger enable row level security;
 
+-- Create a profile automatically whenever a user signs up.
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  insert into public.profiles (id)
+  values (new.id)
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute procedure public.handle_new_user();
+
 drop policy if exists "Users can read own profile" on public.profiles;
 create policy "Users can read own profile" on public.profiles
   for select to authenticated using (auth.uid() = id);
@@ -55,6 +75,10 @@ create policy "Users can read own profile" on public.profiles
 drop policy if exists "Users can update own username" on public.profiles;
 create policy "Users can update own username" on public.profiles
   for update to authenticated using (auth.uid() = id) with check (auth.uid() = id);
+
+-- Users may update only username, never points.
+revoke update on public.profiles from authenticated;
+grant update (username) on public.profiles to authenticated;
 
 drop policy if exists "Users can read own servers" on public.servers;
 create policy "Users can read own servers" on public.servers
@@ -72,6 +96,5 @@ drop policy if exists "Users can read own point history" on public.point_ledger;
 create policy "Users can read own point history" on public.point_ledger
   for select to authenticated using (auth.uid() = user_id);
 
--- No browser insert/update policies for points, sessions, or RAM.
--- A trusted server-side host agent must verify playtime and award points.
--- Server provisioning and RAM changes must also happen on a trusted backend.
+-- No browser write policies for points, sessions, or RAM.
+-- A trusted backend must verify playtime, award points, and provision/upgrade servers.
