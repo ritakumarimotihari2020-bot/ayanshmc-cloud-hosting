@@ -1,72 +1,93 @@
 const SUPABASE_URL = "https://xyqshuhptauyxcdbctic.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_WEZdbqiKOHVJusfJvDAjeA_1VCwwEf8";
-const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 
 const loginButton = document.getElementById("login");
 const demoButton = document.getElementById("demo");
+let client = null;
 let currentUser = null;
+
+function getClient() {
+  if (client) return client;
+  if (!window.supabase || typeof window.supabase.createClient !== "function") {
+    throw new Error("Supabase library load nahi hui. Internet connection check karke page refresh karein.");
+  }
+  client = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+  return client;
+}
 
 function showWallet(points) {
   const total = Number(points || 0);
-  document.getElementById("points").textContent = total + " PTS";
-  document.getElementById("fill").style.width = Math.min(100, total / 50 * 100) + "%";
-  document.getElementById("progress").textContent = total + " / 50 points to Plus";
+  const pointsEl = document.getElementById("points");
+  const fillEl = document.getElementById("fill");
+  const progressEl = document.getElementById("progress");
+  if (pointsEl) pointsEl.textContent = total + " PTS";
+  if (fillEl) fillEl.style.width = Math.min(100, total / 50 * 100) + "%";
+  if (progressEl) progressEl.textContent = total + " / 50 points to Plus";
 }
 
 async function loadProfile() {
-  const { data: { user } } = await supabase.auth.getUser();
-  currentUser = user;
-  if (!user) {
-    loginButton.textContent = "Login / Sign up";
+  try {
+    const sb = getClient();
+    const { data: { user }, error: userError } = await sb.auth.getUser();
+    if (userError) throw userError;
+    currentUser = user;
+    if (!user) {
+      loginButton.textContent = "Login / Sign up";
+      showWallet(0);
+      return;
+    }
+    loginButton.textContent = "Logout";
+    const { data, error } = await sb.from("profiles")
+      .select("username, points").eq("id", user.id).maybeSingle();
+    if (error) throw error;
+    showWallet(data?.points ?? 0);
+  } catch (error) {
+    console.error(error);
+    if (loginButton) loginButton.textContent = "Login / Sign up";
     showWallet(0);
-    return;
   }
-  loginButton.textContent = "Logout";
-  const { data, error } = await supabase
-    .from("profiles")
-    .select("username, points")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (error) {
-    alert("Profile load error: " + error.message);
-    return;
-  }
-  showWallet(data?.points ?? 0);
 }
 
-loginButton.addEventListener("click", async () => {
-  if (currentUser) {
-    await supabase.auth.signOut();
-    await loadProfile();
-    return;
-  }
-  const action = (prompt("Type SIGNUP to create an account, or LOGIN to sign in:") || "").trim().toUpperCase();
-  if (!["SIGNUP", "LOGIN"].includes(action)) return;
-  const email = (prompt("Enter your email:") || "").trim();
-  const password = prompt("Enter your password (minimum 6 characters):") || "";
-  if (!email || password.length < 6) {
-    alert("Please enter a valid email and a password with at least 6 characters.");
-    return;
-  }
-  const result = action === "SIGNUP"
-    ? await supabase.auth.signUp({ email, password })
-    : await supabase.auth.signInWithPassword({ email, password });
-  if (result.error) {
-    alert(result.error.message);
-    return;
-  }
-  if (action === "SIGNUP" && !result.data.session) {
-    alert("Account created. Check your email to confirm, then choose LOGIN.");
-    return;
-  }
-  await loadProfile();
-});
+if (loginButton) {
+  loginButton.addEventListener("click", async (event) => {
+    event.preventDefault();
+    try {
+      const sb = getClient();
+      if (currentUser) {
+        const { error } = await sb.auth.signOut();
+        if (error) throw error;
+        currentUser = null;
+        await loadProfile();
+        alert("Logout successful.");
+        return;
+      }
+      const action = (prompt("Account banane ke liye SIGNUP, ya login ke liye LOGIN likhein:") || "").trim().toUpperCase();
+      if (!["SIGNUP", "LOGIN"].includes(action)) return;
+      const email = (prompt("Apna email address daalein:") || "").trim();
+      const password = prompt("Password daalein (kam se kam 6 characters):") || "";
+      if (!email || password.length < 6) {
+        alert("Sahi email aur kam se kam 6 characters ka password daalein.");
+        return;
+      }
+      const result = action === "SIGNUP"
+        ? await sb.auth.signUp({ email, password })
+        : await sb.auth.signInWithPassword({ email, password });
+      if (result.error) throw result.error;
+      if (action === "SIGNUP" && !result.data.session) {
+        alert("Account ban gaya. Email confirm karke phir LOGIN karein.");
+        return;
+      }
+      await loadProfile();
+      alert("Login successful!");
+    } catch (error) {
+      console.error(error);
+      alert("Login error: " + (error?.message || "Unknown error"));
+    }
+  });
+}
 
 if (demoButton) {
   demoButton.disabled = true;
   demoButton.textContent = "Real playtime rewards not connected";
 }
-supabase.auth.onAuthStateChange(() => {
-  setTimeout(loadProfile, 0);
-});
 loadProfile();
