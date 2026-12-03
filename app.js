@@ -145,3 +145,122 @@ if (demoButton) {
   demoButton.textContent = "Real playtime rewards not connected";
 }
 loadProfile();
+
+
+
+// AYANSHMC dashboard: request records only; a real compute agent is still required.
+function renderServerList(rows) {
+  const host = document.getElementById("server-list");
+  if (!host) return;
+  host.replaceChildren();
+  if (!rows || rows.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "No server requests yet.";
+    host.appendChild(empty);
+    return;
+  }
+  rows.forEach(server => {
+    const card = document.createElement("article");
+    card.className = "server-item";
+    const name = document.createElement("b");
+    name.textContent = server.name;
+    const info = document.createElement("p");
+    info.textContent = server.edition.toUpperCase() + " · " + server.ram_gb + " GB RAM · " + server.status.toUpperCase();
+    const note = document.createElement("small");
+    note.textContent = "Request saved. Waiting for hosting machine connection.";
+    card.append(name, info, note);
+    host.appendChild(card);
+  });
+}
+
+async function refreshDashboard() {
+  const host = document.getElementById("server-list");
+  const history = document.getElementById("point-history");
+  if (!currentUser) {
+    renderServerList([]);
+    if (history) history.textContent = "Login to view point history.";
+    return;
+  }
+  const sb = getClient();
+  const [servers, ledger] = await Promise.all([
+    sb.from("servers").select("id,name,edition,status,ram_gb,created_at").eq("owner_id", currentUser.id).order("created_at", { ascending: false }),
+    sb.from("point_ledger").select("points_delta,reason,created_at").eq("user_id", currentUser.id).order("created_at", { ascending: false }).limit(5)
+  ]);
+  if (servers.error) throw servers.error;
+  if (ledger.error) throw ledger.error;
+  renderServerList(servers.data || []);
+  if (history) {
+    history.replaceChildren();
+    if (!ledger.data?.length) {
+      history.textContent = "No verified playtime rewards yet.";
+    } else {
+      ledger.data.forEach(entry => {
+        const line = document.createElement("p");
+        line.textContent = (entry.points_delta > 0 ? "+" : "") + entry.points_delta + " points · " + entry.reason;
+        history.appendChild(line);
+      });
+    }
+  }
+}
+
+async function loadProfile() {
+  try {
+    const sb = getClient();
+    const { data, error } = await sb.auth.getUser();
+    if (error) throw error;
+    currentUser = data.user;
+    if (!currentUser) {
+      if (loginButton) loginButton.textContent = "Login / Sign up";
+      showWallet(0);
+      renderServerList([]);
+      const history = document.getElementById("point-history");
+      if (history) history.textContent = "Login to view point history.";
+      return;
+    }
+    if (loginButton) loginButton.textContent = "Logout";
+    const profile = await sb.from("profiles").select("points").eq("id", currentUser.id).maybeSingle();
+    if (profile.error) throw profile.error;
+    showWallet(profile.data?.points ?? 0);
+    await refreshDashboard();
+  } catch (e) {
+    console.error("Dashboard:", e);
+    const status = document.getElementById("dashboard-status");
+    if (status) status.textContent = "Could not load dashboard: " + (e.message || "Please retry.");
+  }
+}
+
+const serverForm = document.getElementById("create-server-form");
+if (serverForm) {
+  serverForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const status = document.getElementById("dashboard-status");
+    const submit = document.getElementById("create-server-submit");
+    if (!currentUser) {
+      status.textContent = "Please login before requesting a server.";
+      openAuthPanel();
+      return;
+    }
+    submit.disabled = true;
+    status.textContent = "Saving server request…";
+    try {
+      const name = document.getElementById("server-name").value.trim();
+      const edition = document.getElementById("server-edition").value;
+      const { error } = await getClient().from("servers").insert({
+        owner_id: currentUser.id,
+        name,
+        edition,
+        ram_gb: 2,
+        status: "pending"
+      });
+      if (error) throw error;
+      serverForm.reset();
+      status.textContent = "Server request saved. It is not online yet; hosting machine is not connected.";
+      await refreshDashboard();
+    } catch (error) {
+      status.textContent = "Request failed: " + (error.message || "Please try again.");
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
